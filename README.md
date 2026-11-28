@@ -18,7 +18,7 @@ npm run dev               # http://localhost:5173
 
 | Variable | What it is |
 |---|---|
-| `VITE_API_BASE_URL` | Where the bridge is listening. Production: `https://139-59-52-230.sslip.io` |
+| `VITE_API_BASE_URL` | Where the bridge is listening (its HTTPS address). The production value is set in Vercel and kept out of this public repo. |
 
 On Vercel, `VITE_API_BASE_URL` must be a **Config** variable, not a Secret — every
 `VITE_*` value is compiled into the public bundle, so Vercel refuses to store
