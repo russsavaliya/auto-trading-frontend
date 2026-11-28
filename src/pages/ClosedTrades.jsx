@@ -23,10 +23,13 @@ const CLOSED_TRADES_PAGE_SIZE = 20;
 export default function ClosedTrades() {
   const { logout } = useAuth();
   const { mode, reloadKey } = useOutletContext();
-  const [trades, setTrades] = useState(null);
-  const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [error, setError] = useState('');
+  // The rows on screen and the page they belong to. A new page shows a
+  // spinner until its own rows arrive — the old page's rows under the new
+  // page number would be a wrong answer, not a slow one. A manual refresh of
+  // the same page keeps its rows and swaps them in place.
+  const [shown, setShown] = useState({ key: null, mode: null, trades: null, total: 0 });
+  const [failure, setFailure] = useState(null);
 
   // Kept after close (only `open` flips) so the sheet still has its content
   // while it slides away.
@@ -39,17 +42,16 @@ export default function ClosedTrades() {
   // failure rather than as "this environment has fewer trades".
   useEffect(() => {
     setOffset(0);
-    setTrades(null);
   }, [mode]);
 
   useEffect(() => {
     let cancelled = false;
+    const key = `${mode}:${offset}`;
     fetchTrades({ status: 'CLOSED', limit: CLOSED_TRADES_PAGE_SIZE, offset, mode })
       .then((res) => {
         if (cancelled) return;
-        setTrades(res.trades);
-        setTotal(res.total);
-        setError('');
+        setShown({ key, mode, trades: res.trades, total: res.total });
+        setFailure(null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -57,15 +59,23 @@ export default function ClosedTrades() {
           logout();
           return;
         }
-        setError(err.message || 'Failed to load closed trades');
+        setFailure({ key, message: err.message || 'Failed to load closed trades' });
       });
     return () => {
       cancelled = true;
     };
   }, [offset, logout, mode, reloadKey]);
 
+  const key = `${mode}:${offset}`;
+  const current = shown.key === key;
+  const failed = failure?.key === key ? failure.message : '';
+  const loading = !current && !failed;
+  const trades = current ? shown.trades : null;
+  // This book's count from its last answer; unknown until the first one.
+  const total = shown.mode === mode ? shown.total : null;
+
   const page = Math.floor(offset / CLOSED_TRADES_PAGE_SIZE) + 1;
-  const totalPages = Math.max(1, Math.ceil(total / CLOSED_TRADES_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil((total ?? 0) / CLOSED_TRADES_PAGE_SIZE));
 
   // A new page starts at its top. Without this, "Next" at the foot of a long
   // phone list loads page 2 and leaves you looking at its last rows.
@@ -74,22 +84,24 @@ export default function ClosedTrades() {
     window.scrollTo({ top: 0 });
   }
 
-  const pager = trades && trades.length > 0 && (
+  // Stays up while the next page loads, with both buttons held until it lands.
+  const pager = total > 0 && (
     <Pagination
       page={page}
       totalPages={totalPages}
       onPrev={() => goTo(Math.max(0, offset - CLOSED_TRADES_PAGE_SIZE))}
       onNext={() => goTo(offset + CLOSED_TRADES_PAGE_SIZE)}
-      disablePrev={offset === 0}
-      disableNext={offset + CLOSED_TRADES_PAGE_SIZE >= total}
+      disablePrev={loading || offset === 0}
+      disableNext={loading || offset + CLOSED_TRADES_PAGE_SIZE >= total}
     />
   );
 
   const empty = <EmptyState icon={Inbox}>No closed trades yet.</EmptyState>;
+  const spinner = <LoadingState>Loading trades…</LoadingState>;
 
   return (
     <>
-      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {failed && <ErrorBanner>{failed}</ErrorBanner>}
 
       {/* ---- md and up: the full table -------------------------------- */}
       <Card className="hidden md:block">
@@ -97,35 +109,34 @@ export default function ClosedTrades() {
           title="Closed trades"
           description="Premium is what the option cost — P&L comes from it. Index is where BANKNIFTY was. Click a trade for charges and net."
           actions={
-            <span className="text-muted tnum text-xs">{total.toLocaleString('en-IN')} total</span>
+            total !== null && (
+              <span className="text-muted tnum text-xs">{total.toLocaleString('en-IN')} total</span>
+            )
           }
         />
         <CardBody>
-          {trades === null ? (
-            <LoadingState>Loading trades…</LoadingState>
-          ) : trades.length === 0 ? (
-            empty
-          ) : (
-            <ClosedTradesTable trades={trades} onSelect={showTrade} />
-          )}
+          {loading
+            ? spinner
+            : trades && (trades.length === 0 ? empty : <ClosedTradesTable trades={trades} onSelect={showTrade} />)}
           {pager}
         </CardBody>
       </Card>
 
       {/* ---- Phone: day-grouped rows ---------------------------------- */}
       <div className="md:hidden">
-        {trades === null ? (
-          <LoadingState>Loading trades…</LoadingState>
-        ) : trades.length === 0 ? (
-          empty
-        ) : (
-          <>
-            <p className="text-muted tnum mb-4 px-1 text-xs">
-              {total.toLocaleString('en-IN')} trades · tap one for full details
-            </p>
-            <ClosedTradesList trades={trades} onSelect={showTrade} />
-          </>
-        )}
+        {loading
+          ? spinner
+          : trades &&
+            (trades.length === 0 ? (
+              empty
+            ) : (
+              <>
+                <p className="text-muted tnum mb-4 px-1 text-xs">
+                  {total.toLocaleString('en-IN')} trades · tap one for full details
+                </p>
+                <ClosedTradesList trades={trades} onSelect={showTrade} />
+              </>
+            ))}
         {pager}
       </div>
 

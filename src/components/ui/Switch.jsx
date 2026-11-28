@@ -1,4 +1,5 @@
 import { cn } from '@/lib/cn';
+import { Spinner } from './Spinner';
 
 /**
  * A labelled on/off control for the Settings page.
@@ -11,11 +12,15 @@ import { cn } from '@/lib/cn';
  * `tone="danger"` is for the kill switch. Everything else on the page is a
  * preference; that one stops the system trading, so it does not get to look
  * like the others.
+ *
+ * `busy` is the wait while a change is being saved: the knob shows a spinner
+ * and the switch cannot be pressed again until the server answers.
  */
 export function Switch({
   checked,
   onChange,
   disabled = false,
+  busy = false,
   label,
   description,
   tone = 'neutral',
@@ -44,7 +49,8 @@ export function Switch({
         role="switch"
         aria-checked={unknown ? 'false' : on}
         aria-label={label}
-        disabled={disabled || unknown}
+        aria-busy={busy || undefined}
+        disabled={disabled || busy || unknown}
         onClick={() => onChange(!on)}
         className={cn(
           // 44px of tappable height around a 24px track — the track alone is
@@ -52,7 +58,7 @@ export function Switch({
           'relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full',
           'transition-colors duration-150 outline-offset-2',
           'after:absolute after:-inset-y-2.5 after:-inset-x-1 after:content-[""]',
-          'disabled:cursor-not-allowed disabled:opacity-50',
+          busy ? 'cursor-wait' : 'disabled:cursor-not-allowed disabled:opacity-50',
           on
             ? tone === 'danger'
               ? 'bg-profit'
@@ -65,11 +71,13 @@ export function Switch({
         <span
           aria-hidden="true"
           className={cn(
-            'bg-surface pointer-events-none inline-block size-5 rounded-full shadow-sm',
+            'bg-surface pointer-events-none inline-flex size-5 items-center justify-center rounded-full shadow-sm',
             'transition-transform duration-150',
             on ? 'translate-x-[1.375rem]' : 'translate-x-0.5'
           )}
-        />
+        >
+          {busy && <Spinner className="text-ink-soft size-3.5" />}
+        </span>
       </button>
     </div>
   );

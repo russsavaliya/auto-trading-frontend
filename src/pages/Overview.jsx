@@ -72,6 +72,27 @@ export default function Overview() {
     <>
       <LiveAlert isLive={isLive} config={config} settingsHref={withMode('/settings')} />
 
+      {/* Bot switched off with a position open: nothing will close it. */}
+      {config?.trading_enabled === false && open.length > 0 && (
+        <Alert
+          tone="warn"
+          icon={CirclePause}
+          title="Bot is off"
+          action={
+            <Link
+              to={withMode('/settings')}
+              className="bg-ink text-canvas shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold active:opacity-80"
+            >
+              Settings
+            </Link>
+          }
+        >
+          {isLive
+            ? 'It will not close the open position — not even at 15:20. Close it in Upstox, or with Close now below.'
+            : 'No exit rule will close the open position. The 15:20 square-off still will, or use Close now below.'}
+        </Alert>
+      )}
+
       <div className="mb-5 grid grid-cols-2 gap-3 sm:mb-6 sm:gap-4 lg:grid-cols-3">
         <StatTile
           hero

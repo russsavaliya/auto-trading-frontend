@@ -12,9 +12,12 @@
 
 const REASONS = {
   duplicate_alert_id: ['Duplicate alert', false],
+  // The backend sends duplicate_time_window; the old key is kept for any
+  // older rows.
+  duplicate_time_window: ['Duplicate (inside dedupe window)', false],
   duplicate_within_window: ['Duplicate (inside dedupe window)', false],
-  trading_disabled: ['Bot was paused', false],
-  entries_disabled: ['New entries paused', false],
+  trading_disabled: ['Bot was off — nothing was done', false],
+  entries_disabled: ['New trades were paused in Settings', false],
   past_entry_cutoff: ['Too late in the day for a new trade', false],
   market_closed: ['Market was closed', false],
   missing_trade_reference: ['No linked trade to exit', true],
@@ -53,6 +56,20 @@ export function glossReason(reason) {
     return ['Could not find the option contract', true];
   if (reason.startsWith('order_failed') || reason.startsWith('exit_order_failed'))
     return ['Broker rejected the order', true];
+  // Upstox took the order, then refused it (e.g. not enough funds).
+  if (reason.startsWith('order_rejected_by_broker')) {
+    const funds = /fund|margin/i.test(reason);
+    return [funds ? 'Upstox rejected the buy — not enough funds' : 'Upstox rejected the buy — nothing was bought', true];
+  }
+  if (reason.startsWith('exit_rejected_by_broker'))
+    return ['Upstox rejected the sell — the position is still open', true];
+  if (reason.startsWith('entry_never_filled'))
+    return ['Upstox never filled the buy — nothing to sell', true];
+  if (reason.startsWith('live_position_unconfirmed'))
+    return ['Could not confirm the position with Upstox — no sell sent', true];
+  if (reason.startsWith('exit_retry_wait'))
+    return ['Upstox rejected the last sell — waiting before trying again', true];
+  if (reason.startsWith('nothing_to_close')) return ['No open trade to close', false];
   if (reason === 'invalid_secret') return ['Wrong webhook secret', true];
   if (reason.startsWith('validation_failed')) return ['Alert message was not valid', true];
   if (reason.startsWith('unhandled_error')) return ['Unexpected error', true];

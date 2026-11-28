@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, ArrowRight, Lock } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { LogoMark } from '@/components/layout/Logo';
 import { Button } from '@/components/ui/Button';
@@ -8,14 +8,24 @@ import { Input } from '@/components/ui/Input';
 export default function Login() {
   const { login } = useAuth();
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
+    // Enter in the field submits too, so the disabled button alone does not
+    // stop a second request.
+    if (busy) return;
+    setBusy(true);
+    setError('');
     try {
+      // On success the router swaps this page for the dashboard, so the
+      // spinner simply runs until then.
       await login(password);
     } catch (err) {
       setError(err.message);
+      setBusy(false);
     }
   }
 
@@ -53,12 +63,19 @@ export default function Login() {
             />
             <Input
               id="password"
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               autoFocus
               autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="••••••••"
-              className="pl-9"
+              className="pr-11 pl-9"
               value={password}
+              // Read-only, not disabled, while the password is checked: a
+              // disabled field loses focus, and after a wrong password the
+              // phone keyboard would then have to be summoned again.
+              readOnly={busy}
               onChange={(e) => {
                 setPassword(e.target.value);
                 setError('');
@@ -66,6 +83,24 @@ export default function Login() {
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'login-error' : undefined}
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              // Keeps focus — and the phone keyboard — in the field while the
+              // eye is tapped.
+              onMouseDown={(e) => e.preventDefault()}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+              aria-controls="password"
+              title={showPassword ? 'Hide password' : 'Show password'}
+              className="text-muted hover:text-ink active:text-ink absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg transition-colors"
+            >
+              {showPassword ? (
+                <EyeOff className="size-[1.125rem]" aria-hidden="true" />
+              ) : (
+                <Eye className="size-[1.125rem]" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
 
@@ -76,9 +111,15 @@ export default function Login() {
           </p>
         )}
 
-        <Button type="submit" variant="primary" size="lg" className="mt-6">
-          Sign in
-          <ArrowRight className="size-4" aria-hidden="true" />
+        <Button type="submit" variant="primary" size="lg" className="mt-6" loading={busy}>
+          {busy ? (
+            'Signing in…'
+          ) : (
+            <>
+              Sign in
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </>
+          )}
         </Button>
 
         <p className="text-faint mt-5 text-center text-[0.6875rem] leading-relaxed sm:mt-6">

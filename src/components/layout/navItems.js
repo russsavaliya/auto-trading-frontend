@@ -12,12 +12,15 @@ import { LayoutDashboard, Receipt, ArrowLeftRight, Webhook, SlidersHorizontal } 
  *
  * `short` is the tab-bar label: "Closed Trades" at a legible size does not fit
  * one column without wrapping to two lines.
+ *
+ * The order is the owner's (27 Nov 2026): Home, Trades, Signals, Report,
+ * Settings — the same on the phone tab bar and the desktop sidebar.
  */
 export const NAV_ITEMS = [
   { path: '/', label: 'Home', short: 'Home', icon: LayoutDashboard },
-  { path: '/report', label: 'Report', short: 'Report', icon: Receipt },
   { path: '/closed-trades', label: 'Closed Trades', short: 'Trades', icon: ArrowLeftRight },
   { path: '/webhook-logs', label: 'Signals', short: 'Signals', icon: Webhook },
+  { path: '/report', label: 'Report', short: 'Report', icon: Receipt },
   { path: '/settings', label: 'Settings', short: 'Settings', icon: SlidersHorizontal },
 ];
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { useAuth } from '@/context/AuthContext';
@@ -59,7 +59,8 @@ export default function DashboardLayout() {
   const [running, setRunning] = useState(null);
   const [positions, setPositions] = useState(null);
   const [webhookLogs, setWebhookLogs] = useState(null);
-  const [config, setConfig] = useState(null);
+  // The settings, tagged with the book they were read for (see `config`).
+  const [configRead, setConfigRead] = useState({ mode: null, value: null, error: '' });
 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -68,6 +69,36 @@ export default function DashboardLayout() {
   // their own fetch (Closed Trades, Report) reload on it, so "refresh" means
   // the whole screen, not just the parts this layout happens to poll.
   const [reloadKey, setReloadKey] = useState(0);
+
+  // The book on screen right now, for every reply below to check against. A
+  // reply for a book the screen has since left is dropped: on a slow phone,
+  // paper's figures could otherwise land on the live screen after the switch
+  // (or the other way round) and stop its spinner early.
+  const modeRef = useRef(mode);
+  useLayoutEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  // A switch of book starts the screen from nothing. Done during render, not
+  // in an effect, so the first frame after the switch is already the spinner —
+  // never the old book's figures under the new book's colours.
+  const [shownMode, setShownMode] = useState(mode);
+  if (shownMode !== mode) {
+    setShownMode(mode);
+    setLoading(true);
+    setError('');
+    setSummary(null);
+    setDays(null);
+    setRunning(null);
+    setPositions(null);
+    setWebhookLogs(null);
+  }
+
+  // Settings for the book on screen only. Until that book's own settings have
+  // arrived the pages get null — never the other book's caps and switches,
+  // which the Settings form would otherwise start from (and could save).
+  const config = configRead.mode === mode ? configRead.value : null;
+  const configError = configRead.mode === mode ? configRead.error : '';
 
   const loadAll = useCallback(async () => {
     try {
@@ -78,6 +109,7 @@ export default function DashboardLayout() {
         fetchPositions(mode),
         fetchWebhookLogs({ limit: 30, mode }),
       ]);
+      if (modeRef.current !== mode) return;
       setSummary(summaryRes);
       setDays(dailyRes.days);
       setRunning(runningRes.trades);
@@ -90,9 +122,10 @@ export default function DashboardLayout() {
         logout();
         return;
       }
+      if (modeRef.current !== mode) return;
       setError(err.message || 'Failed to load dashboard data');
     } finally {
-      setLoading(false);
+      if (modeRef.current === mode) setLoading(false);
     }
   }, [logout, mode]);
 
@@ -103,14 +136,38 @@ export default function DashboardLayout() {
    * failed config read degrades to "unknown" — the topbar chip says so — while
    * the trade data carries on.
    */
+  // Bumped by every applyConfig. A poll that was already in flight when a
+  // change was saved read the database BEFORE the change, so its reply is
+  // dropped — otherwise a switch just turned off would flip back on screen
+  // until the next poll.
+  const applyGen = useRef(0);
+
   const loadConfig = useCallback(async () => {
+    const gen = applyGen.current;
     try {
-      setConfig(await fetchConfig(mode));
+      const value = await fetchConfig(mode);
+      if (modeRef.current === mode && applyGen.current === gen) setConfigRead({ mode, value, error: '' });
     } catch (err) {
       if (err.status === 401) logout();
-      else setConfig(null);
+      else if (modeRef.current === mode) {
+        // Keep the last values read for this book: one failed poll must not
+        // tear down a Settings page (or a confirm sheet mid-save). The error
+        // is still reported, and the header dot goes grey on it.
+        const error = err.message || 'Could not read the settings';
+        setConfigRead((prev) => (prev.mode === mode ? { ...prev, error } : { mode, value: null, error }));
+      }
     }
   }, [logout, mode]);
+
+  // Settings passes back the server's reply to a change — the config as it now
+  // is, read back from the database — so the page shows the result at once
+  // instead of after a full refresh.
+  const applyConfig = useCallback((value) => {
+    const forMode = value?.mode ?? modeRef.current;
+    if (forMode !== modeRef.current) return;
+    applyGen.current += 1;
+    setConfigRead({ mode: forMode, value, error: '' });
+  }, []);
 
   const refresh = useCallback(async () => {
     await Promise.all([loadAll(), loadConfig()]);
@@ -120,15 +177,6 @@ export default function DashboardLayout() {
     setReloadKey((k) => k + 1);
     await refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    setLoading(true);
-    setSummary(null);
-    setDays(null);
-    setRunning(null);
-    setPositions(null);
-    setWebhookLogs(null);
-  }, [mode]);
 
   useEffect(() => {
     refresh();
@@ -170,10 +218,15 @@ export default function DashboardLayout() {
           lastUpdated={lastUpdated}
           onRefresh={refreshNow}
           offline={Boolean(error)}
-          tradingEnabled={config ? config.trading_enabled : null}
+          // Grey ("unknown") while the latest settings read failed, even with
+          // older values still on screen: a false "ON" would hide an outage.
+          tradingEnabled={config && !configError ? config.trading_enabled : null}
+          entriesEnabled={config && !configError ? config.entries_enabled : null}
           mode={mode}
           onModeChange={setMode}
-          liveAvailable={Boolean(config?.live?.enabled)}
+          // The live block is the same whichever book was asked, so the other
+          // book's reply can answer this during a switch.
+          liveAvailable={Boolean(configRead.value?.live?.enabled)}
           onLogout={logout}
         />
 
@@ -194,6 +247,8 @@ export default function DashboardLayout() {
                 positions,
                 webhookLogs,
                 config,
+                configError,
+                applyConfig,
                 refresh,
                 reloadKey,
                 mode,

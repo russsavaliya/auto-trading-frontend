@@ -5,8 +5,9 @@ import {
   Check,
   ExternalLink,
   KeyRound,
-  Loader2,
   LogOut,
+  Minus,
+  Plus,
   Power,
   ShieldAlert,
 } from 'lucide-react';
@@ -14,18 +15,21 @@ import { updateConfig, beginUpstoxLogin } from '@/api';
 import { useAuth } from '@/context/AuthContext';
 import { Card, CardHeader, CardBody, CollapsibleCard } from '@/components/ui/Card';
 import InstallCard from '@/components/pwa/InstallCard';
-import { Callout, ErrorBanner } from '@/components/ui/Feedback';
+import { Callout, ErrorBanner, LoadingState } from '@/components/ui/Feedback';
 import { Button } from '@/components/ui/Button';
+import { ConfirmSheet } from '@/components/ui/ConfirmSheet';
 import { Switch, NumberField } from '@/components/ui/Switch';
 import { formatPercent, formatMoney, formatTime } from '@/utils/format';
 import { cn } from '@/lib/cn';
 
 /**
- * Two different save behaviours on one page, on purpose.
+ * Two save behaviours on one page, on purpose.
  *
- * The kill switch applies IMMEDIATELY. It is the control you reach for when
- * something is wrong, and putting a Save button between "stop trading" and
- * trading stopping is a design that costs money exactly once.
+ * Every switch that changes what the bot does — the bot itself, new trades,
+ * each exit rule — applies one change at a time, after a confirm sheet (see
+ * BotCard and ExitRulesCard): no Save button between "stop" and stopping,
+ * but no stray tap either. The sheet says which book and what happens to an
+ * open position before anything is sent.
  *
  * The entry rules are a form with an explicit Save. They are deliberate
  * tuning, not an emergency, and a daily cap that changed the instant a digit
@@ -154,13 +158,10 @@ function UpstoxConnection({ live }) {
           size="md"
           className="mt-4 w-full sm:w-auto"
           onClick={connect}
-          disabled={busy || notConfigured}
+          loading={busy}
+          disabled={notConfigured}
         >
-          {busy ? (
-            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-          ) : (
-            <ExternalLink className="size-3.5" aria-hidden="true" />
-          )}
+          {!busy && <ExternalLink className="size-3.5" aria-hidden="true" />}
           {valid ? 'Reconnect Upstox' : 'Connect Upstox'}
         </Button>
         <p className="text-faint mt-2 text-[0.6875rem] leading-relaxed">
@@ -172,46 +173,64 @@ function UpstoxConnection({ live }) {
   );
 }
 
+/** The entry-rules form, filled from the server's values. */
+function entryForm(config) {
+  return {
+    max_trades_per_day: String(config.max_trades_per_day),
+    re_entry_cooldown_enabled: config.re_entry_cooldown_enabled,
+    re_entry_cooldown_minutes: String(config.re_entry_cooldown_minutes),
+  };
+}
+
 export default function Settings() {
-  const { config, refresh, mode, isLive } = useOutletContext();
+  const { config, configError, running, refresh, applyConfig, mode, isLive } = useOutletContext();
   const { logout } = useAuth();
 
+  // null = not editing: the form shows the server's values, and the 30s poll
+  // keeps them current. The first change copies them into `draft`, and from
+  // then on the poll cannot reach in and overwrite a half-typed value.
+  //
+  // It used to be seeded from the config in an effect and reset to null after
+  // Save or Discard. When the config had already arrived, nothing re-seeded
+  // it, and the whole page sat on "Reading settings…" until the next 30s poll.
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [killBusy, setKillBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  // Re-seed the form whenever the server's view changes, but never while the
-  // user is mid-edit — the 30s poll would otherwise reach in and overwrite a
-  // half-typed value.
-  // Environment switch re-seeds the form: paper's daily cap is not live's.
+  // Paper's daily cap is not live's: a switch of book drops any edit.
   useEffect(() => {
     setDraft(null);
   }, [mode]);
 
-  useEffect(() => {
-    if (!config) return;
-    setDraft((prev) =>
-      prev === null
-        ? {
-            max_trades_per_day: String(config.max_trades_per_day),
-            re_entry_cooldown_enabled: config.re_entry_cooldown_enabled,
-            re_entry_cooldown_minutes: String(config.re_entry_cooldown_minutes),
-          }
-        : prev
-    );
-  }, [config]);
+  async function retry() {
+    setRetrying(true);
+    try {
+      await refresh();
+    } finally {
+      setRetrying(false);
+    }
+  }
 
-  if (!config || !draft) {
+  if (!config) {
     return (
       <div className="mx-auto max-w-2xl">
         <Card>
           <CardBody>
-            <div className="text-muted flex items-center justify-center gap-2 py-10 text-[0.8125rem]">
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              Reading settings…
-            </div>
+            {configError ? (
+              <div role="alert" className="flex flex-col items-center gap-3 py-8 text-center">
+                <AlertTriangle className="text-loss size-5" aria-hidden="true" />
+                <p className="text-ink-soft max-w-sm text-[0.8125rem] leading-relaxed">
+                  Could not read the settings. {configError}
+                </p>
+                <Button size="md" loading={retrying} onClick={retry}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              <LoadingState className="py-10">Reading settings…</LoadingState>
+            )}
           </CardBody>
         </Card>
         {/* Rendered even while the config cannot be read: with the server
@@ -222,19 +241,20 @@ export default function Settings() {
   }
 
   const readOnly = config.config_source === 'env-fallback';
+  const form = draft ?? entryForm(config);
+  const edit = (change) => setDraft({ ...form, ...change });
   const dirty =
-    String(config.max_trades_per_day) !== draft.max_trades_per_day ||
-    config.re_entry_cooldown_enabled !== draft.re_entry_cooldown_enabled ||
-    String(config.re_entry_cooldown_minutes) !== draft.re_entry_cooldown_minutes;
+    String(config.max_trades_per_day) !== form.max_trades_per_day ||
+    config.re_entry_cooldown_enabled !== form.re_entry_cooldown_enabled ||
+    String(config.re_entry_cooldown_minutes) !== form.re_entry_cooldown_minutes;
 
+  // Shows the server's reply — the config as it now actually is, read back
+  // from the database — never the value that was sent.
   async function patch(body, setBusy) {
     setBusy(true);
     setError('');
     try {
-      await updateConfig(body, mode);
-      await refresh();
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2200);
+      applyConfig(await updateConfig(body, mode));
       return true;
     } catch (err) {
       if (err.status === 401) {
@@ -249,20 +269,31 @@ export default function Settings() {
   }
 
   async function saveRules() {
-    const ok = await patch(
-      {
-        max_trades_per_day: Number(draft.max_trades_per_day),
-        re_entry_cooldown_enabled: draft.re_entry_cooldown_enabled,
-        re_entry_cooldown_minutes: Number(draft.re_entry_cooldown_minutes),
-      },
-      setSaving
-    );
-    if (ok) setDraft(null); // re-seed from the server's answer, not the request
+    // Only what was changed here: a field changed elsewhere (the other PC, the
+    // database) since this edit began must not be written back over.
+    const body = {};
+    if (String(config.max_trades_per_day) !== form.max_trades_per_day)
+      body.max_trades_per_day = Number(form.max_trades_per_day);
+    if (config.re_entry_cooldown_enabled !== form.re_entry_cooldown_enabled)
+      body.re_entry_cooldown_enabled = form.re_entry_cooldown_enabled;
+    if (String(config.re_entry_cooldown_minutes) !== form.re_entry_cooldown_minutes)
+      body.re_entry_cooldown_minutes = Number(form.re_entry_cooldown_minutes);
+    const ok = await patch(body, setSaving);
+    if (ok) {
+      setDraft(null); // back to the server's values, which are now the saved ones
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2200);
+    }
   }
 
   return (
     <div className="mx-auto max-w-2xl">
       {error && <ErrorBanner>{error}</ErrorBanner>}
+      {configError && (
+        <ErrorBanner>
+          Could not refresh the settings ({configError}). The values below are the last ones read.
+        </ErrorBanner>
+      )}
 
       {/* Which environment these switches belong to. Without it the page looks
           identical in both modes, and "I turned trading off" stops saying
@@ -306,37 +337,14 @@ export default function Settings() {
         </Callout>
       )}
 
-      {/* ---- Kill switch -------------------------------------------------- */}
-      <Card className="mb-5">
-        <CardHeader
-          title="Auto-trading"
-          description="Applies immediately — no save needed"
-        />
-        <CardBody className="pt-1">
-          <Switch
-            id="trading-enabled"
-            tone="danger"
-            checked={config.trading_enabled}
-            disabled={killBusy}
-            onChange={(v) => patch({ trading_enabled: v }, setKillBusy)}
-            label={config.trading_enabled ? 'Trading is ON' : 'Trading is OFF'}
-            description={
-              config.trading_enabled
-                ? 'New entries are being placed. Turn this off to stop the bridge acting on any further signal.'
-                : 'Every incoming signal is being refused. Exits and the end-of-day square-off still run.'
-            }
-          />
-          {!config.trading_enabled && (
-            <div className="border-loss-line bg-loss-soft text-loss mt-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs">
-              <Power className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                Nothing will be traded while this is off — including setups the strategy would
-                otherwise have taken.
-              </span>
-            </div>
-          )}
-        </CardBody>
-      </Card>
+      {/* ---- The bot: master switch + new trades --------------------------- */}
+      <BotCard
+        config={config}
+        mode={mode}
+        isLive={isLive}
+        openCount={(running || []).length}
+        applyConfig={applyConfig}
+      />
 
       {/* ---- Entry gates -------------------------------------------------- */}
       <Card className="mb-5">
@@ -349,37 +357,37 @@ export default function Settings() {
             id="max-trades"
             label="Max trades per day"
             description="Per symbol, counted on the IST day. 0 removes the cap entirely."
-            value={draft.max_trades_per_day}
+            value={form.max_trades_per_day}
             min={0}
             max={50}
             suffix="trades"
             disabled={readOnly}
-            onChange={(v) => setDraft({ ...draft, max_trades_per_day: v })}
+            onChange={(v) => edit({ max_trades_per_day: v })}
           />
 
           <div className="border-line border-t">
             <Switch
               id="cooldown-enabled"
-              checked={draft.re_entry_cooldown_enabled}
+              checked={form.re_entry_cooldown_enabled}
               disabled={readOnly}
-              onChange={(v) => setDraft({ ...draft, re_entry_cooldown_enabled: v })}
+              onChange={(v) => edit({ re_entry_cooldown_enabled: v })}
               label="Re-entry cooldown"
               description="After a stop-loss, trailing-stop or time-stop exit, block a new entry on the SAME side for a while. This is not based on profit or loss — a winning trailing-stop exit blocks exactly the same as a losing one. A reversal to the other side is always allowed immediately."
             />
           </div>
 
-          {draft.re_entry_cooldown_enabled && (
+          {form.re_entry_cooldown_enabled && (
             <div className="border-line border-t">
               <NumberField
                 id="cooldown-minutes"
                 label="Cooldown length"
                 description="0 has the same effect as switching the cooldown off."
-                value={draft.re_entry_cooldown_minutes}
+                value={form.re_entry_cooldown_minutes}
                 min={0}
                 max={240}
                 suffix="minutes"
                 disabled={readOnly}
-                onChange={(v) => setDraft({ ...draft, re_entry_cooldown_minutes: v })}
+                onChange={(v) => edit({ re_entry_cooldown_minutes: v })}
               />
             </div>
           )}
@@ -407,9 +415,9 @@ export default function Settings() {
                 variant="primary"
                 size="md"
                 onClick={saveRules}
-                disabled={!dirty || saving || readOnly}
+                loading={saving}
+                disabled={!dirty || readOnly}
               >
-                {saving && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
                 Save changes
               </Button>
             </div>
@@ -417,7 +425,7 @@ export default function Settings() {
         </CardBody>
       </Card>
 
-      <ExitRulesCard config={config} mode={mode} isLive={isLive} patch={patch} />
+      <ExitRulesCard config={config} mode={mode} isLive={isLive} applyConfig={applyConfig} />
 
       {/* ---- Why the cap exists ------------------------------------------- */}
       <CollapsibleCard
@@ -511,6 +519,219 @@ export default function Settings() {
 }
 
 /**
+ * The bot's master switch (app_config.trading_enabled) and the narrower
+ * "new trades" switch (entries_enabled), per environment.
+ *
+ * Bot OFF: the bot does nothing in this book — no new trades, no exit of any
+ * kind, no square-off; signals are only logged. The owner's call (27 Nov
+ * 2026): he wants to be able to run the book himself. One thing still
+ * runs: once a minute the bridge asks Upstox whether a live position is still
+ * held. It places no order — it only records a position closed in the Upstox
+ * app, so the bot does not wake up believing it still holds it.
+ *
+ * New trades OFF is the gentle stop: nothing new opens, but an open position
+ * is still closed by the exit rules, the Pine exit and the square-off.
+ */
+function BotCard({ config, mode, isLive, openCount, applyConfig }) {
+  const { logout } = useAuth();
+  // Only `open` flips on close, so the sheet keeps its words while it slides away.
+  const [confirm, setConfirm] = useState({ open: false, action: null });
+  const [saving, setSaving] = useState(null);
+  const [err, setErr] = useState('');
+
+  const env = isLive ? 'Live' : 'Paper';
+  const squareOff = config.exit?.square_off_ist || '15:20';
+  const botOn = config.trading_enabled === true;
+  // null before migration 001: the switch does not exist on that database.
+  const entriesKnown = config.entries_enabled !== null && config.entries_enabled !== undefined;
+  const entriesOn = config.entries_enabled !== false;
+  // Paper keeps its square-off with the bot off: no broker would close a
+  // paper position, and it would block that book for days.
+  const openNote =
+    openCount > 0
+      ? isLive
+        ? `${openCount === 1 ? 'A position is' : `${openCount} positions are`} open now — the bot will not close ${openCount === 1 ? 'it' : 'them'}.`
+        : `${openCount === 1 ? 'A position is' : `${openCount} positions are`} open now — only the ${squareOff} square-off or Close now will close ${openCount === 1 ? 'it' : 'them'}.`
+      : null;
+  const offSummary = isLive
+    ? `no trades, no exits, no ${squareOff} square-off`
+    : `no trades and no exit rules; the ${squareOff} square-off still closes a paper position`;
+
+  function ask(field, next) {
+    setErr('');
+    setConfirm({ open: true, action: { field, next } });
+  }
+
+  function dismiss() {
+    if (!saving) setErr('');
+    setConfirm((c) => ({ ...c, open: false }));
+  }
+
+  async function apply() {
+    const { field, next } = confirm.action;
+    setSaving(field);
+    setErr('');
+    try {
+      applyConfig(await updateConfig({ [field]: next }, mode));
+      setConfirm((c) => ({ ...c, open: false }));
+    } catch (e) {
+      if (e.status === 401) {
+        logout();
+        return;
+      }
+      setErr(e.message || 'Could not save');
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  function confirmCopy(action) {
+    if (!action) return null;
+    const { field, next } = action;
+    if (field === 'trading_enabled') {
+      return next
+        ? {
+            title: `Turn the bot on in ${env}?`,
+            confirmLabel: 'Turn on',
+            danger: false,
+            body: (
+              <p>
+                {entriesKnown && !entriesOn
+                  ? 'The bot runs every exit rule that is on again. New trades stay paused until you allow them below.'
+                  : `The bot takes signals and places ${isLive ? 'real ' : ''}orders again, and runs every exit rule that is on.`}
+                {openCount > 0 && ' The exit rules act on the open position right away.'}
+              </p>
+            ),
+          }
+        : {
+            title: `Turn the bot off in ${env}?`,
+            confirmLabel: 'Turn off',
+            danger: isLive,
+            body: (
+              <>
+                {isLive ? (
+                  <p>
+                    The bot will do nothing in Live: no new trades, no stop loss, trailing stop, time
+                    stop or Pine exit, and no {squareOff} square-off. Signals are only logged.
+                  </p>
+                ) : (
+                  <p>
+                    The bot will take no new paper trades and run no stop loss, trailing stop, time
+                    stop or Pine exit. Signals are only logged. The {squareOff} square-off still closes
+                    a paper position — nothing is held overnight.
+                  </p>
+                )}
+                <p className="mt-2">
+                  {isLive ? 'You handle everything in Upstox.' : 'Use Close now on Home to close earlier.'}
+                  {openNote && <strong className="text-ink font-semibold"> {openNote}</strong>}
+                </p>
+              </>
+            ),
+          };
+    }
+    return next
+      ? {
+          title: `Allow new trades in ${env}?`,
+          confirmLabel: 'Allow',
+          danger: false,
+          body: <p>The bot takes the next entry signal again.</p>,
+        }
+      : {
+          title: `Stop new trades in ${env}?`,
+          confirmLabel: 'Stop new trades',
+          danger: false,
+          body: (
+            <p>
+              No new trade will open. An open position is still closed by the exit rules, the Pine
+              exit and the {squareOff} square-off.
+            </p>
+          ),
+        };
+  }
+
+  const sheet = confirmCopy(confirm.action);
+  const lockedFor = (field) => saving !== null && saving !== field;
+
+  return (
+    <Card className="mb-5">
+      <CardHeader
+        title="Bot"
+        description="Turn the whole bot off, or only stop new trades. Each change asks first."
+      />
+      <CardBody className="pt-1">
+        <Switch
+          id="trading-enabled"
+          tone="danger"
+          checked={config.trading_enabled}
+          busy={saving === 'trading_enabled'}
+          disabled={lockedFor('trading_enabled')}
+          onChange={(v) => ask('trading_enabled', v)}
+          label={botOn ? 'Bot is ON' : 'Bot is OFF'}
+          description={
+            botOn
+              ? 'Takes signals, places orders and runs the exit rules.'
+              : `Off in ${env}: ${offSummary}. Signals are only logged.`
+          }
+        />
+        {!botOn && (
+          <div className="border-loss-line bg-loss-soft text-loss mt-1 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed">
+            <Power className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {openNote
+                ? `${openNote}${isLive ? ' Close it in Upstox, or with Close now on Home.' : ''}`
+                : 'Nothing is open. Turn the bot on when you want it to trade again.'}
+            </span>
+          </div>
+        )}
+
+        {/* Shown with the bot off too, so a pause set earlier stays visible
+            before the bot is turned back on. */}
+        {entriesKnown && (
+          <div className="border-line border-t">
+            <Switch
+              id="entries-enabled"
+              checked={entriesOn}
+              busy={saving === 'entries_enabled'}
+              disabled={lockedFor('entries_enabled')}
+              onChange={(v) => ask('entries_enabled', v)}
+              label="New trades"
+              description={
+                entriesOn
+                  ? 'The bot may open new trades.'
+                  : `Paused: no new trades. An open position is still closed by the exit rules and the ${squareOff} square-off.`
+              }
+            />
+          </div>
+        )}
+
+        {/* A save that failed after its sheet was closed reports here. */}
+        {err && !confirm.open && (
+          <p
+            role="alert"
+            className="border-loss-line bg-loss-soft text-loss mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed"
+          >
+            Not saved: {err}
+          </p>
+        )}
+      </CardBody>
+
+      <ConfirmSheet
+        open={confirm.open}
+        title={sheet?.title ?? ''}
+        confirmLabel={sheet?.confirmLabel ?? 'Confirm'}
+        danger={sheet?.danger}
+        busy={saving !== null}
+        error={err}
+        onConfirm={apply}
+        onCancel={dismiss}
+      >
+        {sheet?.body}
+      </ConfirmSheet>
+    </Card>
+  );
+}
+
+/**
  * The automatic exits, one switch each, per environment.
  *
  * Every switch is ON by default — that is exactly how the bridge traded
@@ -518,80 +739,175 @@ export default function Settings() {
  * environment; the owner closes it by hand (Home → Close now). The 15:20
  * square-off has no switch on purpose: nothing is ever held overnight.
  *
- * Same Save-button pattern as the entry rules: switching the stop-loss off on
- * a live position is a deliberate act, not something a stray tap should do.
+ * No Save button (the owner's call, 27 Nov 2026). Each change — a switch or
+ * the stop level — asks first in a confirm sheet and is saved the moment it
+ * is confirmed: a stray tap changes nothing, and a confirmed change is never
+ * left waiting on a button further down the page. The monitor reads these on
+ * every check, so a change also acts on a position that is already open.
  */
-function ExitRulesCard({ config, mode, isLive, patch }) {
+function ExitRulesCard({ config, mode, isLive, applyConfig }) {
+  const { logout } = useAuth();
   const exit = config?.exit;
-  const [draft, setDraft] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    setDraft(null);
-  }, [mode]);
-
-  useEffect(() => {
-    if (!exit) return;
-    setDraft((prev) =>
-      prev === null
-        ? {
-            exit_stop_loss_enabled: exit.stop_loss_enabled,
-            exit_trailing_enabled: exit.trailing_enabled,
-            exit_time_stop_enabled: exit.time_stop_enabled,
-            exit_signal_enabled: exit.signal_exit_enabled,
-            stop_loss_pct: String(exit.stop_loss_pct),
-          }
-        : prev
-    );
-  }, [exit]);
+  // Only `open` flips on close, so the sheet keeps its words while it slides away.
+  const [confirm, setConfirm] = useState({ open: false, action: null });
+  const [level, setLevel] = useState(12);
+  // The field being saved right now, or null.
+  const [saving, setSaving] = useState(null);
+  const [err, setErr] = useState('');
 
   // Older backends do not send this block; the card simply does not exist.
-  if (!exit || !draft) return null;
+  if (!exit) return null;
 
   const readOnly = exit.source !== 'db';
-  const dirty =
-    exit.stop_loss_enabled !== draft.exit_stop_loss_enabled ||
-    exit.trailing_enabled !== draft.exit_trailing_enabled ||
-    exit.time_stop_enabled !== draft.exit_time_stop_enabled ||
-    exit.signal_exit_enabled !== draft.exit_signal_enabled ||
-    String(exit.stop_loss_pct) !== draft.stop_loss_pct;
-
-  const anyOffSaved =
+  // With the bot off no exit rule acts in this book, whatever its switch says.
+  const botOff = config.trading_enabled === false;
+  const appliesWhen = botOff
+    ? 'The bot is off, so this applies once it is turned on again.'
+    : 'Applies right away, also to a position that is open now.';
+  const env = isLive ? 'Live' : 'Paper';
+  const book = env.toLowerCase();
+  const squareOff = exit.square_off_ist;
+  const anyOff =
     !exit.stop_loss_enabled || !exit.trailing_enabled || !exit.time_stop_enabled || !exit.signal_exit_enabled;
-  const anyOffDraft =
-    !draft.exit_stop_loss_enabled ||
-    !draft.exit_trailing_enabled ||
-    !draft.exit_time_stop_enabled ||
-    !draft.exit_signal_enabled;
 
-  async function save() {
-    const ok = await patch(
-      {
-        exit_stop_loss_enabled: draft.exit_stop_loss_enabled,
-        exit_trailing_enabled: draft.exit_trailing_enabled,
-        exit_time_stop_enabled: draft.exit_time_stop_enabled,
-        exit_signal_enabled: draft.exit_signal_enabled,
-        stop_loss_pct: Number(draft.stop_loss_pct),
-      },
-      setSaving
-    );
-    if (ok) {
-      setDraft(null);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2200);
+  const RULES = {
+    stopLoss: {
+      field: 'exit_stop_loss_enabled',
+      name: 'stop loss',
+      on: exit.stop_loss_enabled,
+      whenOn: `A ${book} position closes when the option closes ${exit.stop_loss_pct}% below the price at the alert.`,
+    },
+    trailing: {
+      field: 'exit_trailing_enabled',
+      name: 'trailing stop',
+      on: exit.trailing_enabled,
+      whenOn: `Once the option is ${exit.trail_arm_pct}% up, a ${book} position closes on a ${exit.trail_pct}% fall from its best price.`,
+    },
+    timeStop: {
+      field: 'exit_time_stop_enabled',
+      name: 'time stop',
+      on: exit.time_stop_enabled,
+      whenOn: `A ${book} position closes ${exit.max_hold_minutes} minutes after entry, win or lose.`,
+    },
+    signal: {
+      field: 'exit_signal_enabled',
+      name: 'Pine exit signal',
+      on: exit.signal_exit_enabled,
+      whenOn: `A CALL_EXIT / PUT_EXIT alert from TradingView closes the ${book} position.`,
+    },
+  };
+
+  function askSwitch(rule, next) {
+    setErr('');
+    setConfirm({ open: true, action: { type: 'switch', rule, next } });
+  }
+
+  function askLevel() {
+    setErr('');
+    setLevel(exit.stop_loss_pct);
+    setConfirm({ open: true, action: { type: 'level', from: exit.stop_loss_pct } });
+  }
+
+  // Closing is always allowed, even mid-save: the save carries on, the switch
+  // shows it, and an error then appears on the card instead of in the sheet.
+  function dismiss() {
+    if (!saving) setErr('');
+    setConfirm((c) => ({ ...c, open: false }));
+  }
+
+  async function apply() {
+    const { action } = confirm;
+    const field = action.type === 'level' ? 'stop_loss_pct' : action.rule.field;
+    const value = action.type === 'level' ? level : action.next;
+    setSaving(field);
+    setErr('');
+    try {
+      applyConfig(await updateConfig({ [field]: value }, mode));
+      setConfirm((c) => ({ ...c, open: false }));
+    } catch (e) {
+      if (e.status === 401) {
+        logout();
+        return;
+      }
+      setErr(e.message || 'Could not save');
+    } finally {
+      setSaving(null);
     }
   }
 
-  const env = isLive ? 'Live' : 'Paper';
+  function confirmCopy(action) {
+    if (!action) return null;
+    if (action.type === 'level') {
+      return {
+        title: `Change the stop loss level in ${env}?`,
+        confirmLabel: `Set ${level}%`,
+        confirmDisabled: level === action.from,
+        danger: false,
+        body: (
+          <>
+            <p>
+              A {book} position closes when the option closes this far below the price at the
+              alert. Now {action.from}%.
+            </p>
+            <LevelPicker value={level} onChange={setLevel} disabled={saving !== null} />
+            <p className="text-muted mt-3 text-xs">{appliesWhen}</p>
+          </>
+        ),
+      };
+    }
+    const { rule, next } = action;
+    return {
+      title: `Turn ${next ? 'on' : 'off'} ${rule.name} in ${env}?`,
+      confirmLabel: next ? 'Turn on' : 'Turn off',
+      confirmDisabled: false,
+      // Switching a protection off with real money is the one to stop and read.
+      danger: !next && isLive,
+      body: next ? (
+        <p>
+          {rule.whenOn} {appliesWhen}
+        </p>
+      ) : (
+        <p>
+          The {rule.name} will no longer close a {book} position. Watch it yourself and use{' '}
+          <strong className="text-ink font-semibold">Close now</strong> on Home when you want out.
+          Everything still closes at {squareOff}.
+        </p>
+      ),
+    };
+  }
+
+  const sheet = confirmCopy(confirm.action);
+
+  // One change at a time: while one saves, the others wait for it.
+  const lockedFor = (field) => readOnly || (saving !== null && saving !== field);
+
+  function ruleSwitch(rule, id, label, description) {
+    return (
+      <Switch
+        id={id}
+        checked={rule.on}
+        busy={saving === rule.field}
+        disabled={lockedFor(rule.field)}
+        onChange={(next) => askSwitch(rule, next)}
+        label={label}
+        description={description}
+      />
+    );
+  }
 
   return (
     <Card className="mb-5">
       <CardHeader
         title="Exit rules"
-        description={`What closes an open ${env.toLowerCase()} position automatically. The ${exit.square_off_ist} square-off always runs.`}
+        description={`What closes an open ${book} position automatically. Each change asks first, then applies right away. The ${squareOff} square-off always runs.`}
       />
       <CardBody className="pt-1">
+        {botOff && (
+          <Callout tone="warn" className="mt-3">
+            <strong className="text-ink font-semibold">The bot is off in {env}.</strong> No exit rule
+            closes a position until it is turned on again (Bot, above).
+          </Callout>
+        )}
         {readOnly && (
           <Callout tone="warn" className="mt-3">
             <strong className="text-ink font-semibold">Exit switches are not saving yet.</strong> The
@@ -603,64 +919,72 @@ function ExitRulesCard({ config, mode, isLive, patch }) {
           </Callout>
         )}
 
-        <Switch
-          id="exit-stop-loss"
-          checked={draft.exit_stop_loss_enabled}
-          disabled={readOnly}
-          onChange={(v) => setDraft({ ...draft, exit_stop_loss_enabled: v })}
-          label="Stop loss"
-          description="Closes the position when the option closes this far below the price at the alert (1-minute candle close)."
-        />
-        {draft.exit_stop_loss_enabled && (
-          <div className="border-line border-t">
-            <NumberField
-              id="stop-loss-pct"
-              label="Stop loss level"
-              description={`Percent below the entry reference. Server default ${exit.stop_loss_pct_default}%. Allowed 5–40.`}
-              value={draft.stop_loss_pct}
-              min={5}
-              max={40}
-              suffix="%"
-              disabled={readOnly}
-              onChange={(v) => setDraft({ ...draft, stop_loss_pct: v })}
-            />
+        {ruleSwitch(
+          RULES.stopLoss,
+          'exit-stop-loss',
+          'Stop loss',
+          'Closes the position when the option closes this far below the price at the alert (1-minute candle close).'
+        )}
+        {exit.stop_loss_enabled && (
+          <div className="border-line flex items-start justify-between gap-4 border-t py-3.5">
+            <div className="min-w-0">
+              <p className="text-ink text-[0.8125rem] leading-tight font-medium">Stop loss level</p>
+              <p className="text-muted mt-1 text-xs leading-relaxed">
+                Percent below the entry reference. Server default {exit.stop_loss_pct_default}%.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2.5">
+              <span className="text-ink-soft tnum text-sm font-semibold">{exit.stop_loss_pct}%</span>
+              <Button
+                size="sm"
+                onClick={askLevel}
+                loading={saving === 'stop_loss_pct'}
+                disabled={lockedFor('stop_loss_pct')}
+              >
+                Change
+              </Button>
+            </div>
           </div>
         )}
 
         <div className="border-line border-t">
-          <Switch
-            id="exit-trailing"
-            checked={draft.exit_trailing_enabled}
-            disabled={readOnly}
-            onChange={(v) => setDraft({ ...draft, exit_trailing_enabled: v })}
-            label="Trailing stop"
-            description={`Arms once the option is ${exit.trail_arm_pct}% up, then closes on a ${exit.trail_pct}% fall from its best price — never below break-even.`}
-          />
+          {ruleSwitch(
+            RULES.trailing,
+            'exit-trailing',
+            'Trailing stop',
+            `Arms once the option is ${exit.trail_arm_pct}% up, then closes on a ${exit.trail_pct}% fall from its best price — never below break-even.`
+          )}
         </div>
 
         <div className="border-line border-t">
-          <Switch
-            id="exit-time-stop"
-            checked={draft.exit_time_stop_enabled}
-            disabled={readOnly}
-            onChange={(v) => setDraft({ ...draft, exit_time_stop_enabled: v })}
-            label="Time stop"
-            description={`Closes every position ${exit.max_hold_minutes} minutes after entry, win or lose. The best exit in the paper book's history.`}
-          />
+          {ruleSwitch(
+            RULES.timeStop,
+            'exit-time-stop',
+            'Time stop',
+            `Closes every position ${exit.max_hold_minutes} minutes after entry, win or lose. The best exit in the paper book's history.`
+          )}
         </div>
 
         <div className="border-line border-t">
-          <Switch
-            id="exit-signal"
-            checked={draft.exit_signal_enabled}
-            disabled={readOnly}
-            onChange={(v) => setDraft({ ...draft, exit_signal_enabled: v })}
-            label="Pine exit signal"
-            description="Closes the position when TradingView sends CALL_EXIT / PUT_EXIT (score weakened or flipped)."
-          />
+          {ruleSwitch(
+            RULES.signal,
+            'exit-signal',
+            'Pine exit signal',
+            'Closes the position when TradingView sends CALL_EXIT / PUT_EXIT (score weakened or flipped).'
+          )}
         </div>
 
-        {(anyOffDraft || anyOffSaved) && (
+        {/* A save that failed after its sheet was closed reports here. */}
+        {err && !confirm.open && (
+          <p
+            role="alert"
+            className="border-loss-line bg-loss-soft text-loss mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed"
+          >
+            Not saved: {err}
+          </p>
+        )}
+
+        {anyOff && (
           <div
             className={cn(
               'mt-3 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-relaxed',
@@ -669,38 +993,12 @@ function ExitRulesCard({ config, mode, isLive, patch }) {
           >
             <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
             <span>
-              A rule that is off never closes a {env.toLowerCase()} position. Watch it yourself and use{' '}
+              A rule that is off never closes a {book} position. Watch it yourself and use{' '}
               <strong className="font-semibold">Close now</strong> on Home when you want out. While a
-              position is open, new signals are ignored. Everything still closes at {exit.square_off_ist}.
+              position is open, new signals are ignored. Everything still closes at {squareOff}.
             </span>
           </div>
         )}
-
-        <div className="border-line mt-2 flex items-center justify-between gap-3 border-t pt-4">
-          <span className="text-muted text-xs">
-            {saved && !dirty ? (
-              <span className="text-profit inline-flex items-center gap-1.5 font-medium">
-                <Check className="size-3.5" aria-hidden="true" />
-                Saved
-              </span>
-            ) : dirty ? (
-              'Unsaved changes'
-            ) : (
-              'Up to date'
-            )}
-          </span>
-          <div className="flex items-center gap-2">
-            {dirty && (
-              <Button size="md" onClick={() => setDraft(null)} disabled={saving}>
-                Discard
-              </Button>
-            )}
-            <Button variant="primary" size="md" onClick={save} disabled={!dirty || saving || readOnly}>
-              {saving && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
-              Save changes
-            </Button>
-          </div>
-        </div>
 
         <details className="group mt-4">
           <summary className="text-muted cursor-pointer text-xs font-medium select-none">
@@ -709,7 +1007,8 @@ function ExitRulesCard({ config, mode, isLive, patch }) {
           <div className="text-ink-soft mt-2 flex flex-col gap-1.5 text-xs leading-relaxed">
             <p>
               Measured on 19 Nov 2026 over 18 months of signals (modelled option prices) and the
-              real November candles, one trade a day, after charges:
+              real November candles, one trade a day, after charges — and rechecked on 27 Nov on
+              two earlier years (Jun 2023 – May 2025):
             </p>
             <ul className="ml-4 list-disc space-y-1">
               <li>
@@ -722,9 +1021,12 @@ function ExitRulesCard({ config, mode, isLive, patch }) {
               </li>
               <li>
                 <strong className="text-ink font-medium">Stop loss and Pine exit both off</strong> (time
-                stop and trail do all the work): 18 months −₹22k → +₹17k, better in 13 of 18 months. On
-                the real November candles the gain is almost all one trade (19 Nov), and one other stop
-                turned out worse — so this is promising, not proven. Try it on Paper first.
+                stop and trail do all the work): better over these 18 months, but worse than the
+                shipped rules in both earlier years tested (2023–24 and 2024–25). Dropped.
+              </li>
+              <li>
+                <strong className="text-ink font-medium">Stop loss off alone:</strong> worse than the
+                shipped rules in both earlier years. Keep it on.
               </li>
               <li>
                 <strong className="text-ink font-medium">Stop loss level:</strong> 10–16% all give about
@@ -734,7 +1036,68 @@ function ExitRulesCard({ config, mode, isLive, patch }) {
           </div>
         </details>
       </CardBody>
+
+      <ConfirmSheet
+        open={confirm.open}
+        title={sheet?.title ?? ''}
+        confirmLabel={sheet?.confirmLabel ?? 'Confirm'}
+        confirmDisabled={sheet?.confirmDisabled}
+        danger={sheet?.danger}
+        busy={saving !== null}
+        error={err}
+        onConfirm={apply}
+        onCancel={dismiss}
+      >
+        {sheet?.body}
+      </ConfirmSheet>
     </Card>
+  );
+}
+
+/**
+ * The stop level, picked without a keyboard — on a phone the keyboard would
+ * cover the sheet's buttons. −/+ move one point; the slider covers the range.
+ */
+function LevelPicker({ value, onChange, disabled, min = 5, max = 40 }) {
+  return (
+    <div className="border-line bg-subtle/60 mt-4 rounded-xl border p-4">
+      <div className="flex items-center justify-between gap-3">
+        <Button
+          aria-label="Lower the stop loss level by 1"
+          className="size-11 rounded-full px-0"
+          onClick={() => onChange(Math.max(min, Math.ceil(value) - 1))}
+          disabled={disabled || value <= min}
+        >
+          <Minus className="size-4" aria-hidden="true" />
+        </Button>
+        <output aria-live="polite" className="text-ink tnum text-3xl font-semibold tracking-tight">
+          {value}%
+        </output>
+        <Button
+          aria-label="Raise the stop loss level by 1"
+          className="size-11 rounded-full px-0"
+          onClick={() => onChange(Math.min(max, Math.floor(value) + 1))}
+          disabled={disabled || value >= max}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label="Stop loss level"
+        className="accent-ink mt-4 block w-full"
+      />
+      <div className="text-muted tnum mt-1 flex justify-between text-[0.6875rem]">
+        <span>{min}%</span>
+        <span>{max}%</span>
+      </div>
+    </div>
   );
 }
 

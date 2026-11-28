@@ -1,5 +1,6 @@
-import { AlertTriangle, Info, Loader2 } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { Spinner } from './Spinner';
 
 /** Nothing to show, and that is a normal state — "Flat", "No trades yet". */
 export function EmptyState({ icon: Icon, children }) {
@@ -11,14 +12,22 @@ export function EmptyState({ icon: Icon, children }) {
   );
 }
 
-export function LoadingState({ children = 'Loading…' }) {
+/**
+ * Data is on its way. Shown wherever a screen or a list waits for the server,
+ * so a slow reply never looks like an empty page. The spinner is in ink, not
+ * the muted caption colour: a pale grey one went unnoticed on a phone.
+ */
+export function LoadingState({ children = 'Loading…', className }) {
   return (
     <div
       role="status"
-      className="text-muted flex items-center justify-center gap-2.5 py-16 text-[0.8125rem]"
+      className={cn(
+        'text-muted flex flex-col items-center justify-center gap-3 py-16 text-[0.8125rem]',
+        className
+      )}
     >
-      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-      {children}
+      <Spinner className="text-ink size-7" />
+      <span>{children}</span>
     </div>
   );
 }

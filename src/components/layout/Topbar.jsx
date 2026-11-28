@@ -23,6 +23,7 @@ export function Topbar({
   onRefresh,
   offline,
   tradingEnabled,
+  entriesEnabled,
   mode,
   onModeChange,
   liveAvailable,
@@ -31,7 +32,7 @@ export function Topbar({
   const stamp =
     lastUpdated &&
     lastUpdated.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
-  const status = headerStatus({ offline, tradingEnabled });
+  const status = headerStatus({ offline, tradingEnabled, entriesEnabled });
 
   return (
     <header className="border-line bg-canvas/85 pt-safe sticky top-0 z-20 border-b backdrop-blur-md select-none">
@@ -87,15 +88,17 @@ export function Topbar({
 
 /**
  * The dot beside the title. Red means something needs attention: either the
- * bridge stopped answering, or auto-trading is switched off. `null` means the
- * config read failed — shown grey rather than guessed, because a false "OFF"
- * starts a panic and a false "ON" hides an outage.
+ * bridge stopped answering, or the bot is switched off. Amber: the bot runs
+ * but new trades are paused. `null` means the config read failed — shown grey
+ * rather than guessed, because a false "OFF" starts a panic and a false "ON"
+ * hides an outage.
  */
-function headerStatus({ offline, tradingEnabled }) {
+function headerStatus({ offline, tradingEnabled, entriesEnabled }) {
   if (offline) return { label: 'Last refresh failed', dot: 'bg-loss ring-loss/20' };
-  if (tradingEnabled === false) return { label: 'Auto-trading is OFF', dot: 'bg-loss ring-loss/20' };
-  if (tradingEnabled == null) return { label: 'Trading status unknown', dot: 'bg-faint ring-faint/20' };
-  return { label: 'Auto-trading is ON', dot: 'bg-profit ring-profit/20' };
+  if (tradingEnabled === false) return { label: 'Bot is OFF', dot: 'bg-loss ring-loss/20' };
+  if (tradingEnabled == null) return { label: 'Bot status unknown', dot: 'bg-faint ring-faint/20' };
+  if (entriesEnabled === false) return { label: 'New trades are paused', dot: 'bg-warn ring-warn/20' };
+  return { label: 'Bot is ON', dot: 'bg-profit ring-profit/20' };
 }
 
 /**
