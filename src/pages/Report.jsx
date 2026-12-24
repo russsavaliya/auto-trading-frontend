@@ -36,7 +36,7 @@ import { cn } from '@/lib/cn';
  *
  * Every other screen in this dashboard shows GROSS premium difference, which
  * is the number the strategy produces — not the number that reaches the
- * account. At ~Rs.105 a round trip against a book whose measured expectancy is
+ * account. At ~Rs.113 a round trip against a book whose measured expectancy is
  * around -Rs.155/trade, costs are not a footnote: they are frequently larger
  * than the result they are subtracted from.
  *

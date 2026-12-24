@@ -505,8 +505,8 @@ export default function Settings() {
             <AlertTriangle className="text-warn mt-px size-3.5 shrink-0" aria-hidden="true" />
             <span>
               Verify these against a real Upstox contract note before trusting the Report page to
-              the rupee. Statutory rates change — STT on option sales moved from 0.0625% to 0.1% in
-              October 2024 — and this is the only place they are defined.
+              the rupee. Statutory rates change — STT on option sales moved from 0.1% to 0.15% in
+              April 2026 — and this is the only place they are defined.
             </span>
           </p>
         </CardBody>
