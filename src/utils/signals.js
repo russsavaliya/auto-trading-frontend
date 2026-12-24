@@ -1,7 +1,8 @@
 /**
- * How to read an inbound TradingView alert: what it asked for and what the
- * bridge did with it. Shared by the Signals table and the Home status card so
- * the same alert can never be described two different ways.
+ * How to read a signal, from TradingView or the bot's own at 09:20: what it
+ * asked for and what the bridge did with it. Shared by the Signals table and
+ * the Home status card so the same alert can never be described two different
+ * ways.
  *
  * A rejection is normal and often correct — a duplicate alert, an entry past
  * the 14:45 cutoff, a signal arriving while already in a position — but you
@@ -22,6 +23,8 @@ const REASONS = {
   market_closed: ['Market was closed', false],
   missing_trade_reference: ['No linked trade to exit', true],
   signal_exit_disabled: ['Pine exit is switched off in Settings', false],
+  // The bot's own 09:20 signal never goes to live.
+  paper_only_signal: ['This signal trades on paper only', false],
 };
 
 /** [plain-English reason, isFault] — or null when there is no reason. */
@@ -49,6 +52,10 @@ export function glossReason(reason) {
     if (reason.includes('already')) return ['Already in a trade', false];
     return [reason.replace('invalid_state: ', 'Wrong state — '), false];
   }
+  // The bot's own 09:20 signal, on a morning without a trade.
+  if (reason.startsWith('no_signal')) return ['No clear direction at 09:20 — no trade today', false];
+  if (reason.startsWith('own_signal_failed'))
+    return [reason.replace('own_signal_failed: ', 'No 09:20 trade today — '), true];
   if (reason.startsWith('live_disabled')) return ['Live trading is switched off', false];
   if (reason.startsWith('live_no_valid_token')) return ['Upstox not connected today', true];
   if (reason.startsWith('live_not_configured')) return ['Live trading is not set up', true];

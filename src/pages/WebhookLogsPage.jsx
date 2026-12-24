@@ -14,7 +14,7 @@ export default function WebhookLogsPage() {
       <Card className="hidden md:block">
         <CardHeader
           title="Recent signals"
-          description="Last 30 alerts from TradingView · refreshes every 30s"
+          description="Last 30 signals · refreshes every 30s"
         />
         <CardBody>
           <WebhookLogsTable logs={webhookLogs} />
@@ -22,7 +22,7 @@ export default function WebhookLogsPage() {
       </Card>
 
       <div className="md:hidden">
-        <p className="text-muted mb-4 px-1 text-xs">Last 30 alerts from TradingView · refreshes every 30s</p>
+        <p className="text-muted mb-4 px-1 text-xs">Last 30 signals · refreshes every 30s</p>
         <WebhookLogsList logs={webhookLogs} />
       </div>
     </>

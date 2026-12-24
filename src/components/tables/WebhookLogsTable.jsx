@@ -7,7 +7,8 @@ import { EmptyState } from '@/components/ui/Feedback';
 import { glossReason, logOutcome } from '@/utils/signals';
 
 /**
- * Every inbound TradingView call, including the ones that were refused.
+ * Every signal, from TradingView or the bot's own at 09:20, including the ones
+ * that were refused.
  *
  * The plain-English reading of each outcome lives in utils/signals.js, shared
  * with the Home status card. Outcomes are read through logOutcome() so the

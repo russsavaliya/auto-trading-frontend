@@ -32,7 +32,7 @@ const PAGE_TITLES = {
     short: 'Trades',
     sub: 'Full history — option premium and index level side by side',
   },
-  '/webhook-logs': { title: 'Signals', sub: 'Every alert from TradingView and what the bot did with it' },
+  '/webhook-logs': { title: 'Signals', sub: 'Every signal and what the bot did with it' },
   '/settings': { title: 'Settings', sub: 'Trading controls, entry rules and the automatic exits' },
 };
 
