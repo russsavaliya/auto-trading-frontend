@@ -36,7 +36,7 @@ import { cn } from '@/lib/cn';
  *
  * Every other screen in this dashboard shows GROSS premium difference, which
  * is the number the strategy produces — not the number that reaches the
- * account. At ~Rs.113 a round trip against a book whose measured expectancy is
+ * account. At ~Rs.67 a round trip against a book whose measured expectancy is
  * around -Rs.155/trade, costs are not a footnote: they are frequently larger
  * than the result they are subtracted from.
  *
@@ -215,12 +215,9 @@ export default function Report() {
           </ul>
 
           <p className="text-muted border-line mt-4 border-t pt-3 text-xs leading-relaxed">
-            Brokerage and the API fee are flat per order, so they dominate at small size — together{' '}
-            {(((chargeBreakdown.brokerage + chargeBreakdown.apiFee) / totals.charges) * 100).toFixed(
-              0
-            )}
-            % of all costs here. STT is charged on the sell leg only, at{' '}
-            {formatPercent(rates.sttSellPct)} of premium.
+            Brokerage is flat per order, so it weighs most on small trades:{' '}
+            {((chargeBreakdown.brokerage / totals.charges) * 100).toFixed(0)}% of all costs here. STT
+            is charged on the sell leg only, at {formatPercent(rates.sttSellPct)} of premium.
           </p>
         </CardBody>
       </Card>

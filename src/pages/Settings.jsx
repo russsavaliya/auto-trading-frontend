@@ -492,8 +492,8 @@ export default function Settings() {
       >
         <CardBody className="pt-3">
           <dl className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
-            <Rate label="Brokerage" value={`${formatMoney(config.rates.brokeragePerOrder, { showSign: false })} / order`} />
-            <Rate label="API fee" value={`${formatMoney(config.rates.apiFeePerOrder, { showSign: false })} / order`} />
+            <Rate label="Brokerage (bot order)" value={`${formatMoney(config.rates.brokeragePerOrder, { showSign: false })} / order`} />
+            <Rate label="Brokerage (you sell in Upstox)" value={`${formatMoney(config.rates.manualBrokeragePerOrder, { showSign: false })} / order`} />
             <Rate label="STT (sell leg)" value={formatPercent(config.rates.sttSellPct)} />
             <Rate label="Exchange txn" value={formatPercent(config.rates.exchangeTxnPct)} />
             <Rate label="SEBI" value={`${formatMoney(config.rates.sebiPerCrore, { showSign: false })} / crore`} />
@@ -504,9 +504,10 @@ export default function Settings() {
           <p className="text-muted mt-4 flex items-start gap-2 text-xs leading-relaxed">
             <AlertTriangle className="text-warn mt-px size-3.5 shrink-0" aria-hidden="true" />
             <span>
-              Verify these against a real Upstox contract note before trusting the Report page to
-              the rupee. Statutory rates change — STT on option sales moved from 0.1% to 0.15% in
-              April 2026 — and this is the only place they are defined.
+              Checked against real Upstox charges on 30 Dec 2026. The bot order rate is an Upstox
+              offer for API orders, confirmed until 31 March 2027. After that it may go back to the
+              normal rate, so check a contract note then. Orders you place in the Upstox app cost
+              ₹30 on the Plus plan.
             </span>
           </p>
         </CardBody>
